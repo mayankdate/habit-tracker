@@ -106,6 +106,11 @@ section { margin-top: 28px; }
   </section>
   <section>
     <h2>Habits</h2>
+    <div class="daynav">
+      <button id="qprev" title="Earlier months">‹</button>
+      <span class="daylabel" id="qlabel"></span>
+      <button id="qnext" title="Later months">›</button>
+    </div>
     <div id="habits"></div>
   </section>
   <div class="tools">
@@ -129,8 +134,10 @@ const toNum = iso => { const [y, m, d] = iso.split("-").map(Number); return Date
 const toIso = n => new Date(n * MS).toISOString().slice(0, 10);
 const weekday = n => (new Date(n * MS).getUTCDay() + 6) % 7; // Monday = 0
 const monday = n => n - weekday(n);
-const now = new Date();
-const TODAY = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / MS;
+const localDay = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / MS; };
+let TODAY = localDay(); // moves on at midnight, see rollOver()
+const quarterOf = n => { const d = new Date(n * MS); return d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3); };
+const FINISHED_DAYS = 60; // how long a finished challenge stays on the page
 const fmt = (n, opts) => new Date(n * MS).toLocaleDateString(undefined, { timeZone: "UTC", ...opts });
 const pct = x => x == null ? "–" : Math.round(x * 100) + "%";
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -138,8 +145,10 @@ const PALETTE = ["#ff6b4a", "#ffd23f", "#4ade80", "#f472b6", "#a78bfa", "#38bdf8
 const PENDING_KEY = "habit-tracker-pending";
 const TOKEN_KEY = "habit-tracker-github-key";
 
-// remote = what checkins.csv holds; local = ticks changed here and not yet saved to GitHub
+// remote = what checkins.csv holds; local = changes made here and not yet saved to GitHub,
+// per day: { set: { habit: true/false }, note } so that only what changed here overwrites GitHub
 let config, habits = [], challenges = [], remote = {}, remoteColumns = [], remoteSha = null, local = {}, selected = TODAY;
+let quarter = quarterOf(TODAY); // the three months the calendars show
 
 // ---------- config ----------
 function dateField(value, where, errors, required) {
@@ -297,7 +306,8 @@ async function save(retry = true) {
   if (!Object.keys(pending).length) return syncStatus();
   saving = true;
   try {
-    const merged = { ...remote, ...pending };
+    const merged = { ...remote };
+    for (const d of Object.keys(pending)) merged[d] = applyChange(remote[d], pending[d]);
     const dates = Object.keys(pending).sort();
     const body = { message: `Check-in ${dates.length === 1 ? dates[0] : dates[0] + " to " + dates[dates.length - 1]}`,
                    content: b64encode(toCsv(merged)), branch: config.github.branch };
@@ -320,14 +330,32 @@ async function save(retry = true) {
   } finally { saving = false; }
 }
 
-const dayRecord = n => local[toIso(n)] || remote[toIso(n)] || { done: [] };
-const isDone = (name, n) => (dayRecord(n).done || []).includes(name);
+// A change saved by an older version of this page is a whole day ({ done, note }) and replaces the day.
+function applyChange(base, change) {
+  if (!change) return base || { done: [] };
+  if (change.done) return change;
+  const done = new Set((base && base.done) || []);
+  for (const [name, on] of Object.entries(change.set || {})) on ? done.add(name) : done.delete(name);
+  const note = change.note ?? (base && base.note);
+  return { done: [...done], ...(note ? { note } : {}) };
+}
+const dayRecord = n => applyChange(remote[toIso(n)], local[toIso(n)]);
+const isDone = (name, n) => dayRecord(n).done.includes(name);
 function setDay(n, change) {
-  const cur = dayRecord(n);
-  const rec = { done: [...(cur.done || [])], ...(cur.note ? { note: cur.note } : {}) };
+  const iso = toIso(n), cur = dayRecord(n);
+  const rec = { done: [...cur.done], ...(cur.note ? { note: cur.note } : {}) };
   change(rec);
   if (!rec.note) delete rec.note;
-  local[toIso(n)] = rec;
+  const old = local[iso];
+  if (old && old.done) local[iso] = rec;
+  else {
+    const set = { ...(old && old.set) };
+    for (const name of new Set([...cur.done, ...rec.done])) {
+      if (cur.done.includes(name) !== rec.done.includes(name)) set[name] = rec.done.includes(name);
+    }
+    const note = (rec.note || "") !== (cur.note || "") ? rec.note || "" : old && old.note;
+    local[iso] = { set, ...(note != null ? { note } : {}) };
+  }
   writeLocal();
   render();
   scheduleSave();
@@ -387,7 +415,7 @@ function periodsFor(h) {
   const list = [];
   for (const c of challenges) {
     if (c.habits && !c.habits.includes(h.name)) continue;
-    if (c.start > TODAY) continue;
+    if (c.start > TODAY || c.end < TODAY - FINISHED_DAYS) continue;
     const s = periodScore(h, c.start, c.end);
     if (s) list.push({ label: c.name, active: c.start <= TODAY && TODAY <= c.end, ...s });
   }
@@ -405,7 +433,7 @@ function showErrors(list) {
 
 function renderChallenges() {
   const el = document.getElementById("challenges");
-  const shown = challenges.filter(c => c.end >= TODAY - 60 || c.start <= TODAY);
+  const shown = challenges.filter(c => c.end >= TODAY - FINISHED_DAYS);
   if (!shown.length) { el.innerHTML = ""; return; }
   el.innerHTML = "<h2>Challenges</h2>" + shown.map(c => {
     const total = c.end - c.start + 1;
@@ -439,7 +467,8 @@ function renderCheckin() {
       <span class="box">${on ? "✓" : ""}</span>${esc(h.name)}</button>`;
   }).join("") : `<span class="muted">No habits were being tracked on this day.</span>`;
   const note = document.getElementById("note");
-  if (document.activeElement !== note) note.value = dayRecord(selected).note || "";
+  // remember which day the box belongs to, in case midnight passes while typing
+  if (document.activeElement !== note) { note.value = dayRecord(selected).note || ""; note.dataset.day = selected; }
 }
 
 function monthCal(h, y, m) {
@@ -457,29 +486,28 @@ function monthCal(h, y, m) {
 }
 
 function calendars(h) {
-  const ym = n => { const d = new Date(n * MS); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
-  // a running challenge that includes this habit: draw every month of it, future ones too
-  const live = challenges.filter(c => c.start <= TODAY && TODAY <= c.end && (!c.habits || c.habits.includes(h.name))
-                                      && h.start <= c.end && (h.end == null || h.end >= c.start));
-  let from, to;
-  if (live.length) {
-    from = Math.min(...live.map(c => ym(c.start)));
-    to = Math.max(...live.map(c => ym(c.end)));
-    from = Math.max(from, to - 11); // at most a year of months
-  } else {
-    // otherwise up to 4 months, ending at this month (or the habit's end), not before the habit started
-    to = ym(Math.min(h.end ?? TODAY, TODAY));
-    from = Math.max(ym(h.start), to - 3);
-  }
-  const out = [];
-  for (let k = from; k <= to; k++) out.push(monthCal(h, Math.floor(k / 12), k % 12));
-  return out.join("");
+  const year = Math.floor(quarter / 4), first = (quarter % 4) * 3;
+  return [0, 1, 2].map(i => monthCal(h, year, first + i)).join("");
+}
+
+// Calendars can go back to the first habit's start and forward to the end of next year.
+function renderQuarter() {
+  const min = quarterOf(Math.min(TODAY, ...habits.map(h => h.start)));
+  const max = (new Date(TODAY * MS).getUTCFullYear() + 1) * 4 + 3;
+  quarter = Math.min(max, Math.max(min, quarter));
+  const year = Math.floor(quarter / 4), m = (quarter % 4) * 3;
+  const name = i => fmt(Date.UTC(year, i, 1) / MS, { month: "short" });
+  document.getElementById("qlabel").textContent = `${name(m)} – ${name(m + 2)} ${year}`;
+  document.getElementById("qprev").disabled = quarter <= min;
+  document.getElementById("qnext").disabled = quarter >= max;
 }
 
 function renderHabits() {
   document.getElementById("habits").innerHTML = habits.map(h => {
     const periods = periodsFor(h);
-    const head = periods.find(p => p.active) || periods[0];
+    // headline: the running challenge, else the last 30 days, else the habit's whole life
+    const head = periods.find(p => p.active) || periods.find(p => p.label === "Last 30 days")
+      || periods.find(p => p.label.startsWith("Since ")) || periods[0];
     const st = streaks(h);
     const ended = h.end != null && h.end < TODAY;
     const notStarted = h.start > TODAY;
@@ -504,26 +532,45 @@ function render() {
   document.title = config.title;
   document.getElementById("title").textContent = config.title;
   document.getElementById("today").textContent = fmt(TODAY, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  renderChallenges(); renderCheckin(); renderHabits();
+  renderChallenges(); renderCheckin(); renderQuarter(); renderHabits();
 }
 
 // ---------- events ----------
 function toggle(name, n) {
   setDay(n, rec => { rec.done = rec.done.includes(name) ? rec.done.filter(x => x !== name) : [...rec.done, name]; });
 }
+// A page left open overnight moves on to the new day.
+function rollOver() {
+  const day = localDay();
+  if (day === TODAY) return false;
+  const old = TODAY;
+  TODAY = day;
+  if (selected === old) selected = day;
+  if (quarter === quarterOf(old)) quarter = quarterOf(day);
+  if (config && config.habits) render();
+  return true;
+}
+setInterval(rollOver, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) rollOver(); });
+window.addEventListener("focus", rollOver);
+
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-habit]");
   if (!t) return;
+  // the date changed under this tap: show the new day first instead of ticking the wrong one
+  if (rollOver() && !t.dataset.day) return;
   const n = t.dataset.day ? Number(t.dataset.day) : selected;
   if (t.dataset.day) selected = n;
   toggle(t.dataset.habit, n);
 });
-const go = n => { selected = Math.min(TODAY, n); render(); };
+const go = n => { rollOver(); selected = Math.min(TODAY, n); quarter = quarterOf(selected); render(); };
 document.getElementById("prev").onclick = () => go(selected - 1);
 document.getElementById("next").onclick = () => go(selected + 1);
 document.getElementById("gotoday").onclick = () => go(TODAY);
 document.getElementById("picker").onchange = e => { if (e.target.value) go(toNum(e.target.value)); };
-document.getElementById("note").onchange = e => setDay(selected, rec => { rec.note = e.target.value.trim(); });
+document.getElementById("note").onchange = e => setDay(Number(e.target.dataset.day ?? selected), rec => { rec.note = e.target.value.trim(); });
+document.getElementById("qprev").onclick = () => { quarter--; render(); };
+document.getElementById("qnext").onclick = () => { quarter++; render(); };
 
 const box = document.getElementById("connectbox");
 document.getElementById("connect").onclick = () => { box.hidden = !box.hidden; };

@@ -36,9 +36,13 @@ them could read the key. That is why the key is limited to this one repo.
 To fill in an earlier day, click the ‹ arrow or the date picker, or click a
 square in the calendar. Then tick as usual.
 
+The calendars show three months at a time. Use the ‹ and › arrows above the
+habits to see earlier months, or later ones up to the end of next year.
+
 If you are offline or a save fails, your ticks stay in that browser and are
 tried again the next time you open the page. If two devices save at the same
-moment, the page reloads the file and puts your changes back on top.
+moment, the page reloads the file and puts your changes back on top. Only the
+habits and note you changed are written, so ticks from the other device stay.
 
 ## What the numbers mean
 
@@ -49,6 +53,9 @@ moment, the page reloads the file and puts your changes back on top.
 - Today only counts once you have ticked it.
 - You see it for each challenge the habit is part of, for the habit's whole
   life ("Since <start date>"), and for the last 30 days.
+- The big number follows the running challenge. When none is running, it shows
+  the last 30 days.
+- A finished challenge stays on the page for 60 days, then is hidden.
 - Streaks: daily habits count days, weekly habits count weeks met. The current
   week never breaks a streak. Weekly habits also show this week's progress,
   for example 3/5.

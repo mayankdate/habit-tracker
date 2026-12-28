@@ -60,14 +60,17 @@ that browser's storage, which any page on `mayankdate.github.io` can read (all
 the owner's Pages sites share the origin); hence the single-repo scope. "Forget
 key" removes it. Each tick commits `docs/checkins.csv` about a second later.
 Unsaved ticks stay in the browser and retry on next load. On a conflict (two
-devices saving at once) the page reloads the file and re-applies its own changes.
+devices saving at once) the page reloads the file and re-applies its own changes,
+per habit and note. Calendars show a calendar quarter, paged up to the end of
+next year.
 
 ### Metrics
 
 Headline per habit is the percent of goal met: each Mon-Sun week asks for the
 goal's number of days (prorated for partial weeks); extra days in one week do not
 offset another week; today counts only once ticked. Shown per overlapping
-challenge (headline = active challenge), for the habit's life ("Since <start>",
+challenge (headline = active challenge, else last 30 days; finished
+challenges are hidden after 60 days), for the habit's life ("Since <start>",
 hidden when identical to a challenge) and the last 30 days. Streaks: daily habits
 in days, weekly habits in weeks met (the current week never breaks a streak),
 plus this week's x/N. Challenge cards show day X of Y and the average percent
